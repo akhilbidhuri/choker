@@ -9,7 +9,6 @@ import time
 import shutil
 import subprocess
 import signal
-from sys import exception
 
 nw_file = 'networks'
 skull = '''
@@ -51,7 +50,7 @@ def setup_pkgs():
     def install_pkg(pkg):
         subprocess.call(['sudo', 'apt-get', 'install', '-y', pkg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     def install_py_pkg(pkg):
-        subprocess.call(['pip3', 'install', '-y', pkg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.call(['pip3', 'install', pkg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     if not is_installed('airmon-ng'):
         print('[blue][!] Installing aircrack-ng package...[/blue]')
@@ -123,11 +122,9 @@ def enable_monitor(iface):
 
 def restore_interface(iface):
     print(f'[green][+] Restoring {iface} to managed mode...[/green]')
-    run(f"sudo ifconfig {iface} down")
-    run(f"sudo iwconfig {iface} mode managed")
-    run(f"sudo ifconfig {iface} up")
-    run("sudo service NetworkManager restart")
-    run("sudo service wpa_supplicant restart")
+    run(f"sudo airmon-ng stop {iface}")
+    run("sudo systemctl restart NetworkManager")
+    run("sudo systemctl restart wpa_supplicant")
     print('[green][+] Interface restored.[/green]')
 
 #=============================
@@ -268,17 +265,17 @@ def get_clients(bssid, iface, ch):
 
     # Scan for clients for 10 seconds
     scan_file = "client_scan"
-    cleanup()  # Clean old files
 
     process = subprocess.Popen(
         ["sudo", "airodump-ng", "-c", ch, "--bssid", bssid, "-w", scan_file, "--output-format", "csv", iface],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL
+        stderr=subprocess.DEVNULL,
+        preexec_fn=os.setsid
     )
 
     print("[yellow]Scanning for 10 seconds...[/yellow]")
     time.sleep(10)
-    process.terminate()
+    os.killpg(os.getpgid(process.pid), signal.SIGTERM)
     time.sleep(1)
 
     # Parse clients from CSV
@@ -408,6 +405,7 @@ def choke(bssid, iface, ch):
 #=============================
 
 if __name__ == "__main__":
+    selected_iface = None
     try:
         clean()
         banner()
@@ -445,11 +443,13 @@ if __name__ == "__main__":
             cleanup()
             exit(1)
         print(f'[green][+] selected network {target_networks}.[/green]')
-        choke(target_networks[0]['bssid'], selected_iface, target_networks[0]['ch'])
+        for target in target_networks:
+            choke(target['bssid'], selected_iface, target['ch'])
     except KeyboardInterrupt:
         print('\n[red]Interrupted by user. Exiting...[/red]')
     except Exception as e:
         print(f'[red]An error occurred: {e}[/red]')
     finally:
-        restore_interface(selected_iface)
+        if selected_iface:
+            restore_interface(selected_iface)
         cleanup()
